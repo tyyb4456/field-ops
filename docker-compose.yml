@@ -1,14 +1,14 @@
 name: fieldops-ai
 
-# Shared application image and wiring for the API. The API is behind the "app"
-# profile so `docker compose up` starts only the infrastructure dependencies.
-# Start the API stack with:
+# Shared application image. Infrastructure starts with `docker compose up`.
+# Start the API, outbox dispatcher, and Celery worker with:
 #   docker compose --profile app up --build
 #
-# Database migrations are managed by Alembic. After the postgres service is
-# healthy, apply them from the backend directory with:
+# Apply migrations from the backend directory before first use:
 #   uv run alembic upgrade head
-# Celery workers/beat remain intentionally out of scope for Phase 2.
+#
+# Redis is the Celery broker only. PostgreSQL outbox rows remain the durable
+# source of business events; the dispatcher can recover after a Redis outage.
 x-app-image: &app-image
   build:
     context: ./backend
@@ -19,7 +19,11 @@ x-app-environment: &app-environment
   DATABASE_URL: postgresql+asyncpg://fieldops:fieldops@postgres:5432/fieldops
   REDIS_URL: redis://redis:6379/0
 
-x-app-depends-on: &app-depends-on
+x-database-depends-on: &database-depends-on
+  postgres:
+    condition: service_healthy
+
+x-worker-depends-on: &worker-depends-on
   postgres:
     condition: service_healthy
   redis:
@@ -69,11 +73,45 @@ services:
     environment:
       <<: *app-environment
     depends_on:
-      <<: *app-depends-on
+      <<: *database-depends-on
     ports:
       - "8000:8000"
     volumes:
       - document_storage:/app/var/document_storage
+
+  outbox-dispatcher:
+    <<: *app-image
+    container_name: fieldops-outbox-dispatcher
+    profiles: ["app"]
+    restart: unless-stopped
+    environment:
+      <<: *app-environment
+      OUTBOX_POLL_INTERVAL_SECONDS: 2
+    depends_on:
+      <<: *worker-depends-on
+    command: ["python", "-m", "app.workers", "run"]
+
+  worker:
+    <<: *app-image
+    container_name: fieldops-worker
+    profiles: ["app"]
+    restart: unless-stopped
+    environment:
+      <<: *app-environment
+    depends_on:
+      <<: *worker-depends-on
+    command:
+      [
+        "celery",
+        "-A",
+        "app.workers.celery_app:celery_app",
+        "worker",
+        "--loglevel=INFO",
+        "--queues=outbox,celery",
+        "--concurrency=${OUTBOX_CONCURRENCY:-4}",
+        "--without-gossip",
+        "--without-mingle",
+      ]
 
 volumes:
   postgres_data:

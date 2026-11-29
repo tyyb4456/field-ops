@@ -18,6 +18,8 @@ from app.schemas.technician_assignment import (
     ReassignRequest,
     TechnicianAssignmentCreate,
 )
+from app.services.notifications.contracts import OutboxEventType, event_context
+from app.services.outbox.repository import create_event
 from app.services.shared.access import require_admin, require_technician
 from app.services.shared.actor import ActorContext
 from app.services.shared.authorization import AccessDeniedError
@@ -118,6 +120,22 @@ async def create_assignment(
     work_order.status = WorkOrderStatus.ASSIGNED
 
     await flush(session)
+    await create_event(
+        session,
+        OutboxEventType.ASSIGNMENT_OFFERED,
+        aggregate_type="technician_assignment",
+        aggregate_id=assignment.id,
+        payload=event_context(
+            customer_id=work_order.customer_id,
+            technician_id=assignment.technician_id,
+            work_order_id=work_order.id,
+            assignment_id=assignment.id,
+            actor_user_id=actor.user_id,
+            assigned_by_id=actor.user_id,
+            work_order_number=work_order.work_order_number,
+        ),
+        deduplication_key=f"assignment.offered:{assignment.id}",
+    )
     return assignment
 
 
@@ -246,9 +264,29 @@ async def accept_assignment(
             "The work order is not in an assignable state."
         )
 
+    work_order = await session.get(WorkOrder, assignment.work_order_id)
+    if work_order is None:
+        raise NotFoundError("Work order not found.")
+
     assignment.assignment_status = TechnicianAssignmentStatus.ACCEPTED
     assignment.accepted_at = _utcnow()
     await flush(session)
+    await create_event(
+        session,
+        OutboxEventType.ASSIGNMENT_ACCEPTED,
+        aggregate_type="technician_assignment",
+        aggregate_id=assignment.id,
+        payload=event_context(
+            customer_id=work_order.customer_id,
+            technician_id=assignment.technician_id,
+            work_order_id=work_order.id,
+            assignment_id=assignment.id,
+            actor_user_id=actor.user_id,
+            assigned_by_id=assignment.assigned_by_id,
+            work_order_number=work_order.work_order_number,
+        ),
+        deduplication_key=f"assignment.accepted:{assignment.id}",
+    )
     return assignment
 
 
@@ -290,6 +328,22 @@ async def reject_assignment(
             work_order.status = WorkOrderStatus.APPROVED
             await flush(session)
 
+    await create_event(
+        session,
+        OutboxEventType.ASSIGNMENT_REJECTED,
+        aggregate_type="technician_assignment",
+        aggregate_id=assignment.id,
+        payload=event_context(
+            customer_id=work_order.customer_id,
+            technician_id=assignment.technician_id,
+            work_order_id=work_order.id,
+            assignment_id=assignment.id,
+            actor_user_id=actor.user_id,
+            assigned_by_id=assignment.assigned_by_id,
+            work_order_number=work_order.work_order_number,
+        ),
+        deduplication_key=f"assignment.rejected:{assignment.id}",
+    )
     return assignment
 
 
@@ -337,6 +391,22 @@ async def reassign_work_order(
     )
     session.add(replacement)
     await flush(session)
+    await create_event(
+        session,
+        OutboxEventType.ASSIGNMENT_REASSIGNED,
+        aggregate_type="technician_assignment",
+        aggregate_id=replacement.id,
+        payload=event_context(
+            customer_id=work_order.customer_id,
+            technician_id=replacement.technician_id,
+            work_order_id=work_order.id,
+            assignment_id=replacement.id,
+            actor_user_id=actor.user_id,
+            assigned_by_id=actor.user_id,
+            work_order_number=work_order.work_order_number,
+        ),
+        deduplication_key=f"assignment.reassigned:{replacement.id}",
+    )
     return replacement
 
 

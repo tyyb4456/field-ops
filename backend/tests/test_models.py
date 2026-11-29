@@ -41,6 +41,8 @@ EXPECTED_TABLES = {
     "technician_assignments",
     "service_records",
     "equipment_documents",
+    "outbox_events",
+    "notifications",
 }
 
 

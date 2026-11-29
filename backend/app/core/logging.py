@@ -24,6 +24,13 @@ EXTRA_FIELDS = (
     "link_source",
     "attempts",
     "error_type",
+    "event_id",
+    "event_type",
+    "aggregate_id",
+    "notification_id",
+    "recipient_id",
+    "correlation_id",
+    "worker_id",
 )
 
 

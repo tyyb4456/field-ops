@@ -98,6 +98,13 @@ class DocumentProcessingStatus(str, PyEnum):
     FAILED = "failed"
 
 
+class OutboxEventStatus(str, PyEnum):
+    PENDING = "pending"
+    PROCESSING = "processing"
+    PROCESSED = "processed"
+    DEAD = "dead"
+
+
 def enum_type(
     enum_cls: type[PyEnum],
     name: str,
@@ -123,6 +130,7 @@ __all__ = [
     "EquipmentOperationalStatus",
     "MessageSenderType",
     "MessageType",
+    "OutboxEventStatus",
     "Priority",
     "TechnicianAssignmentStatus",
     "UserRole",

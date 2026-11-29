@@ -22,3 +22,7 @@ def test_api_router_registers_expected_paths() -> None:
     assert f"{settings.api_v1_prefix}/users/me" in paths
     assert f"{settings.api_v1_prefix}/customers/me" in paths
     assert f"{settings.api_v1_prefix}/customers/{{customer_id}}" in paths
+    assert f"{settings.api_v1_prefix}/notifications" in paths
+    assert f"{settings.api_v1_prefix}/notifications/unread-count" in paths
+    assert f"{settings.api_v1_prefix}/notifications/read-all" in paths
+    assert f"{settings.api_v1_prefix}/notifications/{{notification_id}}" in paths

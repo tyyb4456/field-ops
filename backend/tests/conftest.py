@@ -13,7 +13,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import OperationalError
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.ext.asyncio import (
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 from sqlalchemy.pool import NullPool
 
 from alembic import command
@@ -147,5 +151,25 @@ async def db_session(test_database_url: str) -> AsyncIterator[AsyncSession]:
             finally:
                 await session.close()
                 await transaction.rollback()
+    finally:
+        await engine.dispose()
+
+
+@pytest.fixture()
+async def worker_session_factory(
+    test_database_url: str,
+) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+    engine = create_async_engine(test_database_url, poolclass=NullPool)
+    factory = async_sessionmaker(
+        bind=engine,
+        class_=AsyncSession,
+        expire_on_commit=False,
+        autoflush=False,
+    )
+    async with engine.begin() as connection:
+        await connection.execute(text("DELETE FROM notifications"))
+        await connection.execute(text("DELETE FROM outbox_events"))
+    try:
+        yield factory
     finally:
         await engine.dispose()

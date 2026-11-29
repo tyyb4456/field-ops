@@ -13,6 +13,8 @@ from app.models.enums import ComplaintStatus, Priority
 from app.models.technician_assignment import TechnicianAssignment
 from app.models.work_order import WorkOrder
 from app.schemas.complaint import ComplaintCreate, ComplaintUpdate
+from app.services.notifications.contracts import OutboxEventType, event_context
+from app.services.outbox.repository import create_event
 from app.services.shared.access import (
     ensure_conversation_owned_by,
     ensure_equipment_owned_by,
@@ -312,6 +314,18 @@ async def submit_complaint(
     if complaint.submitted_at is None:
         complaint.submitted_at = _utcnow()
     await flush(session)
+    await create_event(
+        session,
+        OutboxEventType.COMPLAINT_SUBMITTED,
+        aggregate_type="complaint",
+        aggregate_id=complaint.id,
+        payload=event_context(
+            customer_id=complaint.customer_id,
+            actor_user_id=actor.user_id,
+            reference=str(complaint.id),
+        ),
+        deduplication_key=f"complaint.submitted:{complaint.id}",
+    )
     return complaint
 
 
@@ -335,6 +349,18 @@ async def approve_complaint(
     complaint.approval_notes = notes
     complaint.rejection_reason = None
     await flush(session)
+    await create_event(
+        session,
+        OutboxEventType.COMPLAINT_APPROVED,
+        aggregate_type="complaint",
+        aggregate_id=complaint.id,
+        payload=event_context(
+            customer_id=complaint.customer_id,
+            actor_user_id=actor.user_id,
+            reference=str(complaint.id),
+        ),
+        deduplication_key=f"complaint.approved:{complaint.id}",
+    )
     return complaint
 
 
@@ -362,6 +388,18 @@ async def reject_complaint(
     complaint.approved_by_id = actor.user_id
     complaint.approved_at = _utcnow()
     await flush(session)
+    await create_event(
+        session,
+        OutboxEventType.COMPLAINT_REJECTED,
+        aggregate_type="complaint",
+        aggregate_id=complaint.id,
+        payload=event_context(
+            customer_id=complaint.customer_id,
+            actor_user_id=actor.user_id,
+            reference=str(complaint.id),
+        ),
+        deduplication_key=f"complaint.rejected:{complaint.id}",
+    )
     return complaint
 
 

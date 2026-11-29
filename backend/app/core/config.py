@@ -84,6 +84,39 @@ class Settings(BaseSettings):
     auth_bootstrap_rate_limit_window_seconds: int = Field(default=60, ge=1)
 
     celery_task_always_eager: bool = False
+    outbox_poll_interval_seconds: float = Field(default=5.0, gt=0)
+    outbox_batch_size: int = Field(default=50, ge=1, le=500)
+    outbox_max_attempts: int = Field(default=5, ge=1, le=100)
+    outbox_retry_base_seconds: float = Field(default=5.0, gt=0)
+    outbox_retry_max_seconds: float = Field(default=300.0, ge=1)
+    outbox_lease_seconds: float = Field(default=120.0, gt=0)
+    outbox_concurrency: int = Field(default=4, ge=1, le=100)
+    outbox_task_soft_time_limit_seconds: int = Field(default=45, ge=1)
+    outbox_task_time_limit_seconds: int = Field(default=60, ge=1)
+    redis_socket_connect_timeout_seconds: float = Field(default=3.0, gt=0)
+    redis_socket_timeout_seconds: float = Field(default=5.0, gt=0)
+    email_delivery_enabled: bool = False
+
+    @model_validator(mode="after")
+    def validate_outbox_timeouts(self) -> Settings:
+        if self.outbox_lease_seconds <= self.outbox_task_time_limit_seconds:
+            raise ValueError(
+                "OUTBOX_LEASE_SECONDS must exceed OUTBOX_TASK_TIME_LIMIT_SECONDS"
+            )
+        if (
+            self.outbox_task_time_limit_seconds
+            <= self.outbox_task_soft_time_limit_seconds
+        ):
+            raise ValueError(
+                "OUTBOX_TASK_TIME_LIMIT_SECONDS must exceed "
+                "OUTBOX_TASK_SOFT_TIME_LIMIT_SECONDS"
+            )
+        if self.outbox_retry_max_seconds < self.outbox_retry_base_seconds:
+            raise ValueError(
+                "OUTBOX_RETRY_MAX_SECONDS must be at least "
+                "OUTBOX_RETRY_BASE_SECONDS"
+            )
+        return self
 
     google_api_key: str | None = None
 

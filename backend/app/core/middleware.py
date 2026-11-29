@@ -12,6 +12,7 @@ from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.config import settings
+from app.core.correlation import reset_correlation_id, set_correlation_id
 
 logger = logging.getLogger("app.request")
 
@@ -166,6 +167,7 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
     ) -> Response:
         request_id = resolve_request_id(request.headers.get(REQUEST_ID_HEADER))
         request.state.request_id = request_id
+        correlation_token = set_correlation_id(request_id)
 
         started_at = time.perf_counter()
         try:
@@ -174,6 +176,8 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
             duration_ms = round((time.perf_counter() - started_at) * 1000, 2)
             _log_request(request, request_id, 500, duration_ms)
             raise
+        finally:
+            reset_correlation_id(correlation_token)
 
         duration_ms = round((time.perf_counter() - started_at) * 1000, 2)
         response.headers[REQUEST_ID_HEADER] = request_id

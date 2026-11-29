@@ -24,6 +24,8 @@ from app.services.complaints.complaints import (
     WORK_ORDER_SOURCE_STATUSES,
     mark_converted_to_work_order,
 )
+from app.services.notifications.contracts import OutboxEventType, event_context
+from app.services.outbox.repository import create_event
 from app.services.shared.access import (
     ensure_equipment_owned_by,
     require_admin,
@@ -180,6 +182,20 @@ async def create_work_order(
     mark_converted_to_work_order(complaint)
 
     await flush(session)
+    await create_event(
+        session,
+        OutboxEventType.WORK_ORDER_CREATED,
+        aggregate_type="work_order",
+        aggregate_id=work_order.id,
+        payload=event_context(
+            customer_id=work_order.customer_id,
+            work_order_id=work_order.id,
+            actor_user_id=actor.user_id,
+            assigned_by_id=actor.user_id,
+            work_order_number=work_order.work_order_number,
+        ),
+        deduplication_key=f"work_order.created:{work_order.id}",
+    )
     return work_order
 
 
@@ -320,6 +336,20 @@ async def approve_work_order(
     work_order.approved_by_id = actor.user_id
     work_order.approved_at = _utcnow()
     await flush(session)
+    await create_event(
+        session,
+        OutboxEventType.WORK_ORDER_APPROVED,
+        aggregate_type="work_order",
+        aggregate_id=work_order.id,
+        payload=event_context(
+            customer_id=work_order.customer_id,
+            work_order_id=work_order.id,
+            actor_user_id=actor.user_id,
+            assigned_by_id=actor.user_id,
+            work_order_number=work_order.work_order_number,
+        ),
+        deduplication_key=f"work_order.approved:{work_order.id}",
+    )
     return work_order
 
 
@@ -484,6 +514,24 @@ async def complete_work_order(
         assignment.completed_at = _utcnow()
 
     await flush(session)
+    await create_event(
+        session,
+        OutboxEventType.WORK_ORDER_COMPLETED,
+        aggregate_type="work_order",
+        aggregate_id=work_order.id,
+        payload=event_context(
+            customer_id=work_order.customer_id,
+            work_order_id=work_order.id,
+            actor_user_id=actor.user_id,
+            assigned_by_id=(
+                (assignment.assigned_by_id or work_order.approved_by_id)
+                if assignment is not None
+                else work_order.approved_by_id
+            ),
+            work_order_number=work_order.work_order_number,
+        ),
+        deduplication_key=f"work_order.completed:{work_order.id}",
+    )
     return work_order
 
 
