@@ -18,6 +18,7 @@ class OutboxEventType(str, Enum):
     ASSIGNMENT_ACCEPTED = "assignment.accepted"
     ASSIGNMENT_REJECTED = "assignment.rejected"
     WORK_ORDER_COMPLETED = "work_order.completed"
+    DOCUMENT_INGEST_REQUESTED = "document.ingest.requested"
 
 
 class EventPayload(BaseModel):
@@ -33,6 +34,9 @@ class EventPayload(BaseModel):
     assigned_by_id: uuid.UUID | None = None
     work_order_number: StrictStr | None = Field(default=None, max_length=50)
     reference: StrictStr | None = Field(default=None, max_length=255)
+    document_id: uuid.UUID | None = None
+    equipment_id: uuid.UUID | None = None
+    ingestion_revision: int | None = Field(default=None, ge=1)
 
 
 class NotificationType(str, Enum):

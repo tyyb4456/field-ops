@@ -28,6 +28,7 @@ EXPECTED_TABLES = {
     "equipment_documents",
     "outbox_events",
     "notifications",
+    "document_chunks",
 }
 
 
@@ -49,7 +50,7 @@ def test_alembic_configuration_loads() -> None:
 
     script = ScriptDirectory.from_config(config)
 
-    assert script.get_heads() == ["0002_background_notifications"]
+    assert script.get_heads() == ["0003_document_rag"]
 
 
 def test_initial_migration_upgrade_and_downgrade(
@@ -73,7 +74,7 @@ def test_initial_migration_upgrade_and_downgrade(
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
         assert "vector" in extensions
-        assert revision == "0002_background_notifications"
+        assert revision == "0003_document_rag"
     finally:
         engine.dispose()
 

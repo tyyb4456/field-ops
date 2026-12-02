@@ -38,6 +38,8 @@ def _publish(event_id: uuid.UUID, claim_token: uuid.UUID) -> None:
     acks_late=True,
     reject_on_worker_lost=True,
     ignore_result=True,
+    soft_time_limit=settings.document_task_soft_time_limit_seconds,
+    time_limit=settings.document_task_time_limit_seconds,
 )
 def process_outbox_event(
     self: Any,
@@ -54,6 +56,7 @@ def process_outbox_event(
         return {
             "status": outcome.status,
             "notifications": outcome.notification_count,
+            "chunks": outcome.chunk_count,
         }
 
     return asyncio.run(run())

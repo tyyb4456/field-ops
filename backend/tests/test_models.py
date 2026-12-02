@@ -43,6 +43,7 @@ EXPECTED_TABLES = {
     "equipment_documents",
     "outbox_events",
     "notifications",
+    "document_chunks",
 }
 
 

@@ -136,6 +136,12 @@ def fresh_database_url() -> Iterator[str]:
 
 
 @pytest.fixture()
+def fresh_migrated_database_url(fresh_database_url: str) -> str:
+    _upgrade(fresh_database_url)
+    return fresh_database_url
+
+
+@pytest.fixture()
 async def db_session(test_database_url: str) -> AsyncIterator[AsyncSession]:
     engine = create_async_engine(test_database_url, poolclass=NullPool)
     try:

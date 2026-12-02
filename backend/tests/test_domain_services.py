@@ -1161,21 +1161,31 @@ async def test_document_processing_transitions(
     )
     assert processing.processing_status is DocumentProcessingStatus.PROCESSING
 
-    ready = await document_service.change_processing_status(
-        db_session,
-        document,
-        actor_for(admin_user),
-        processing_status=DocumentProcessingStatus.READY,
-    )
-    assert ready.processing_status is DocumentProcessingStatus.READY
-
     with pytest.raises(ConflictError):
         await document_service.change_processing_status(
             db_session,
             document,
             actor_for(admin_user),
-            processing_status=DocumentProcessingStatus.PENDING,
+            processing_status=DocumentProcessingStatus.READY,
         )
+
+    failed = await document_service.change_processing_status(
+        db_session,
+        document,
+        actor_for(admin_user),
+        processing_status=DocumentProcessingStatus.FAILED,
+        processing_error="Extraction failed.",
+    )
+    assert failed.processing_status is DocumentProcessingStatus.FAILED
+    assert failed.processing_error == "Extraction failed."
+
+    retried = await document_service.change_processing_status(
+        db_session,
+        document,
+        actor_for(admin_user),
+        processing_status=DocumentProcessingStatus.PENDING,
+    )
+    assert retried.processing_status is DocumentProcessingStatus.PENDING
 
 
 async def test_technician_cannot_write_equipment_document(

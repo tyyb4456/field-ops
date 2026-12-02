@@ -17,18 +17,20 @@ class EquipmentDocumentCreate(StrictRequest):
     model: str | None = Field(default=None, max_length=150)
     title: str = Field(min_length=1, max_length=255)
     document_type: EquipmentDocumentType = EquipmentDocumentType.OTHER
-    storage_uri: str | None = Field(default=None, max_length=2_000)
-    mime_type: str | None = Field(default=None, max_length=100)
-    file_size: int | None = Field(default=None, ge=0)
+    version: str | None = Field(default=None, max_length=50)
+
+
+class EquipmentDocumentUpload(StrictRequest):
+    title: str = Field(min_length=1, max_length=255)
+    document_type: EquipmentDocumentType = EquipmentDocumentType.OTHER
+    manufacturer: str | None = Field(default=None, max_length=150)
+    model: str | None = Field(default=None, max_length=150)
     version: str | None = Field(default=None, max_length=50)
 
 
 class EquipmentDocumentUpdate(StrictRequest):
     title: str | None = Field(default=None, min_length=1, max_length=255)
     document_type: EquipmentDocumentType | None = None
-    storage_uri: str | None = Field(default=None, max_length=2_000)
-    mime_type: str | None = Field(default=None, max_length=100)
-    file_size: int | None = Field(default=None, ge=0)
     version: str | None = Field(default=None, max_length=50)
 
 
@@ -40,18 +42,24 @@ class EquipmentDocumentProcessingUpdate(StrictRequest):
 class EquipmentDocumentResponse(ORMModel):
     id: uuid.UUID
     equipment_id: uuid.UUID | None = None
+    customer_id: uuid.UUID | None = None
     manufacturer: str
     model: str
     title: str
     document_type: EquipmentDocumentType
-    storage_uri: str | None = None
+    original_filename: str | None = None
     mime_type: str | None = None
     file_size: int | None = None
+    checksum: str | None = None
     version: str | None = None
+    ingestion_revision: int
+    chunk_count: int
+    processing_attempts: int
     processing_status: DocumentProcessingStatus
     processing_error: str | None = None
     uploaded_by_id: uuid.UUID | None = None
     uploaded_at: datetime
+    processed_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -69,4 +77,5 @@ __all__ = [
     "EquipmentDocumentProcessingUpdate",
     "EquipmentDocumentResponse",
     "EquipmentDocumentUpdate",
+    "EquipmentDocumentUpload",
 ]

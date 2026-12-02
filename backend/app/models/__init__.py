@@ -3,6 +3,7 @@ from __future__ import annotations
 from app.models.complaint import Complaint
 from app.models.conversation import Conversation
 from app.models.customer import Customer
+from app.models.document_chunk import DocumentChunk
 from app.models.equipment import Equipment
 from app.models.equipment_document import EquipmentDocument
 from app.models.message import Message
@@ -18,6 +19,7 @@ __all__ = [
     "Complaint",
     "Conversation",
     "Customer",
+    "DocumentChunk",
     "Equipment",
     "EquipmentDocument",
     "Message",

@@ -18,6 +18,8 @@ x-app-image: &app-image
 x-app-environment: &app-environment
   DATABASE_URL: postgresql+asyncpg://fieldops:fieldops@postgres:5432/fieldops
   REDIS_URL: redis://redis:6379/0
+  DOCUMENT_STORAGE_ROOT: /app/var/document_storage
+  GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
 
 x-database-depends-on: &database-depends-on
   postgres:
@@ -100,6 +102,8 @@ services:
       <<: *app-environment
     depends_on:
       <<: *worker-depends-on
+    volumes:
+      - document_storage:/app/var/document_storage
     command:
       [
         "celery",

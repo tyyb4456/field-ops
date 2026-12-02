@@ -10,10 +10,12 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     String,
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -25,6 +27,7 @@ from app.models.enums import (
 )
 
 if TYPE_CHECKING:
+    from app.models.document_chunk import DocumentChunk
     from app.models.equipment import Equipment
     from app.models.user import User
 
@@ -40,13 +43,35 @@ class EquipmentDocument(UUIDPrimaryKeyMixin, UpdatedAtMixin, Base):
             name="uq_equipment_documents_manufacturer_model_title_version",
             postgresql_nulls_not_distinct=True,
         ),
+        UniqueConstraint(
+            "id",
+            "equipment_id",
+            "customer_id",
+            name="uq_equipment_documents_document_scope",
+        ),
         CheckConstraint(
             "file_size IS NULL OR file_size >= 0",
             name="file_size_non_negative",
         ),
+        CheckConstraint(
+            "ingestion_revision >= 0",
+            name="ingestion_revision_non_negative",
+        ),
+        CheckConstraint(
+            "chunk_count >= 0",
+            name="chunk_count_non_negative",
+        ),
+        CheckConstraint(
+            "checksum IS NULL OR checksum ~ '^[0-9a-f]{64}$'",
+            name="checksum_sha256_format",
+        ),
         Index(
             "ix_equipment_documents_equipment_id",
             "equipment_id",
+        ),
+        Index(
+            "ix_equipment_documents_customer_id",
+            "customer_id",
         ),
         Index(
             "ix_equipment_documents_processing_status",
@@ -61,6 +86,10 @@ class EquipmentDocument(UUIDPrimaryKeyMixin, UpdatedAtMixin, Base):
 
     equipment_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("equipment.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    customer_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("customers.id", ondelete="CASCADE"),
         nullable=True,
     )
     manufacturer: Mapped[str] = mapped_column(String(150), nullable=False)
@@ -83,6 +112,40 @@ class EquipmentDocument(UUIDPrimaryKeyMixin, UpdatedAtMixin, Base):
     )
     file_size: Mapped[int | None] = mapped_column(
         BigInteger,
+        nullable=True,
+    )
+    original_filename: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+    )
+    checksum: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True,
+    )
+    ingestion_revision: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=1,
+        server_default=text("1"),
+    )
+    ready_revision: Mapped[int | None] = mapped_column(
+        Integer,
+        nullable=True,
+    )
+    chunk_count: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
+    processing_attempts: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
+    processed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
         nullable=True,
     )
     version: Mapped[str | None] = mapped_column(
@@ -115,6 +178,10 @@ class EquipmentDocument(UUIDPrimaryKeyMixin, UpdatedAtMixin, Base):
 
     equipment: Mapped[Equipment | None] = relationship(
         back_populates="documents",
+    )
+    chunks: Mapped[list[DocumentChunk]] = relationship(
+        back_populates="document",
+        passive_deletes="all",
     )
     uploaded_by: Mapped[User | None] = relationship(
         foreign_keys=[uploaded_by_id],

@@ -13,6 +13,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.config import settings
 from app.core.correlation import reset_correlation_id, set_correlation_id
+from app.core.exceptions import AppError
 
 logger = logging.getLogger("app.request")
 
@@ -64,14 +65,12 @@ def _log_request(
 
 
 class RequestBodyLimitMiddleware:
-    """Enforce a request-body bound before routing or multipart parsing.
+    """Enforce a request-body bound without buffering the entire body.
 
-    FastAPI/Starlette parses ``multipart/form-data`` bodies while resolving the
-    endpoint, before endpoint-level dependencies such as authentication run.
-    This pure-ASGI middleware therefore buffers at most the configured limit
-    (plus one chunk for detection) and rejects oversized bodies itself. It never
-    forwards an oversized body to the application and never relies on
-    ``Content-Length`` being present or truthful.
+    Multipart uploads receive a larger configured limit than ordinary JSON
+    requests. Starlette spools uploaded files to disk rather than retaining
+    them in memory. The middleware counts streamed bytes and rejects oversized
+    bodies even when ``Content-Length`` is absent or incorrect.
     """
 
     def __init__(self, app: ASGIApp) -> None:
@@ -87,7 +86,12 @@ class RequestBodyLimitMiddleware:
             await self.app(scope, receive, send)
             return
 
-        limit = settings.max_request_body_bytes
+        content_type = _header_value(scope, b"content-type") or ""
+        limit = (
+            settings.document_upload_request_limit_bytes
+            if content_type.lower().startswith("multipart/form-data")
+            else settings.max_request_body_bytes
+        )
         content_length = _header_value(scope, b"content-length")
         if content_length is not None:
             try:
@@ -98,35 +102,23 @@ class RequestBodyLimitMiddleware:
                 await self._send_too_large(scope, send)
                 return
 
-        buffered = bytearray()
-        while True:
+        received = 0
+
+        async def limited_receive() -> Message:
+            nonlocal received
             message = await receive()
-            if message["type"] == "http.disconnect":
-                return
             if message["type"] != "http.request":
-                continue
-            buffered.extend(message.get("body", b""))
-            if len(buffered) > limit:
-                await self._send_too_large(scope, send)
-                return
-            if not message.get("more_body", False):
-                break
+                return message
+            received += len(message.get("body", b""))
+            if received > limit:
+                raise AppError(
+                    REQUEST_TOO_LARGE_MESSAGE,
+                    status_code=413,
+                    code=REQUEST_TOO_LARGE_CODE,
+                )
+            return message
 
-        replayed = False
-        body = bytes(buffered)
-
-        async def replay_receive() -> Message:
-            nonlocal replayed
-            if not replayed:
-                replayed = True
-                return {
-                    "type": "http.request",
-                    "body": body,
-                    "more_body": False,
-                }
-            return await receive()
-
-        await self.app(scope, replay_receive, send)
+        await self.app(scope, limited_receive, send)
 
     async def _send_too_large(self, scope: Scope, send: Send) -> None:
         payload = json.dumps(

@@ -5,10 +5,12 @@ from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlparse
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
+
+from app.services.rag import EMBEDDING_DIMENSIONS, EMBEDDING_MODEL
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
@@ -75,6 +77,32 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     max_request_body_bytes: int = Field(default=1_048_576, ge=1)
 
+    document_storage_backend: str = "local"
+    document_storage_root: Path = BACKEND_DIR / "var" / "document_storage"
+    document_max_file_size_bytes: int = Field(
+        default=20 * 1024 * 1024,
+        ge=1,
+        le=100 * 1024 * 1024,
+    )
+    document_multipart_overhead_bytes: int = Field(
+        default=1024 * 1024,
+        ge=1024,
+    )
+    document_chunk_size_chars: int = Field(default=1_000, ge=200, le=8_000)
+    document_chunk_overlap_chars: int = Field(default=150, ge=0, le=2_000)
+    document_task_soft_time_limit_seconds: int = Field(default=90, ge=1)
+    document_task_time_limit_seconds: int = Field(default=110, ge=1)
+
+    embedding_provider: str = "google"
+    embedding_model: str = EMBEDDING_MODEL
+    embedding_dimensions: int = Field(default=EMBEDDING_DIMENSIONS, ge=1)
+    embedding_batch_size: int = Field(default=16, ge=1, le=128)
+    embedding_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
+    embedding_max_retries: int = Field(default=2, ge=0, le=5)
+
+    retrieval_default_top_k: int = Field(default=5, ge=1, le=50)
+    retrieval_max_top_k: int = Field(default=50, ge=1, le=100)
+
     clerk_secret_key: str | None = None
     clerk_jwt_key: str | None = None
     clerk_authorized_parties: str = DEFAULT_CORS_ORIGINS
@@ -115,6 +143,85 @@ class Settings(BaseSettings):
             raise ValueError(
                 "OUTBOX_RETRY_MAX_SECONDS must be at least "
                 "OUTBOX_RETRY_BASE_SECONDS"
+            )
+        if (
+            self.document_task_time_limit_seconds
+            <= self.document_task_soft_time_limit_seconds
+        ):
+            raise ValueError(
+                "DOCUMENT_TASK_TIME_LIMIT_SECONDS must exceed "
+                "DOCUMENT_TASK_SOFT_TIME_LIMIT_SECONDS"
+            )
+        if self.outbox_lease_seconds <= self.document_task_time_limit_seconds:
+            raise ValueError(
+                "OUTBOX_LEASE_SECONDS must exceed "
+                "DOCUMENT_TASK_TIME_LIMIT_SECONDS"
+            )
+        return self
+
+    @field_validator("document_storage_backend")
+    @classmethod
+    def validate_document_storage_backend(cls, value: str) -> str:
+        backend = value.strip().lower()
+        if backend != "local":
+            raise ValueError(
+                "DOCUMENT_STORAGE_BACKEND must be 'local'; object storage "
+                "requires a new storage adapter"
+            )
+        return backend
+
+    @field_validator("document_storage_root")
+    @classmethod
+    def validate_document_storage_root(cls, value: Path) -> Path:
+        root = value if value.is_absolute() else BACKEND_DIR / value
+        root = root.resolve()
+        if root == Path("/"):
+            raise ValueError("DOCUMENT_STORAGE_ROOT must not be the filesystem root")
+        return root
+
+    @field_validator("document_chunk_overlap_chars")
+    @classmethod
+    def validate_chunk_overlap(cls, value: int, info: ValidationInfo) -> int:
+        size = info.data.get("document_chunk_size_chars")
+        if size is not None and value >= size:
+            raise ValueError(
+                "DOCUMENT_CHUNK_OVERLAP_CHARS must be smaller than "
+                "DOCUMENT_CHUNK_SIZE_CHARS"
+            )
+        return value
+
+    @field_validator("embedding_provider")
+    @classmethod
+    def validate_embedding_provider(cls, value: str) -> str:
+        provider = value.strip().lower()
+        if provider not in {"google", "fake"}:
+            raise ValueError("EMBEDDING_PROVIDER must be 'google' or 'fake'")
+        return provider
+
+    @field_validator("embedding_model")
+    @classmethod
+    def validate_embedding_model(cls, value: str) -> str:
+        model = value.strip()
+        if not model:
+            raise ValueError("EMBEDDING_MODEL must not be blank")
+        return model
+
+    @field_validator("embedding_dimensions")
+    @classmethod
+    def validate_embedding_dimensions(cls, value: int) -> int:
+        if value != EMBEDDING_DIMENSIONS:
+            raise ValueError(
+                f"EMBEDDING_DIMENSIONS must be {EMBEDDING_DIMENSIONS} to match "
+                "the document_chunks vector column; changing dimensions "
+                "requires a migration and re-embedding"
+            )
+        return value
+
+    @model_validator(mode="after")
+    def validate_retrieval_limits(self) -> Settings:
+        if self.retrieval_default_top_k > self.retrieval_max_top_k:
+            raise ValueError(
+                "RETRIEVAL_DEFAULT_TOP_K must not exceed RETRIEVAL_MAX_TOP_K"
             )
         return self
 
@@ -272,6 +379,14 @@ class Settings(BaseSettings):
             if party.strip()
         ]
 
+    @property
+    def document_upload_request_limit_bytes(self) -> int:
+        return max(
+            self.max_request_body_bytes,
+            self.document_max_file_size_bytes
+            + self.document_multipart_overhead_bytes,
+        )
+
     @model_validator(mode="after")
     def validate_production_settings(self) -> Settings:
         if self.environment is not Environment.PRODUCTION:
@@ -334,6 +449,9 @@ class Settings(BaseSettings):
 
         if self.db_echo:
             raise ValueError("DB_ECHO must be disabled in production")
+
+        if self.embedding_provider == "fake":
+            raise ValueError("EMBEDDING_PROVIDER must not be 'fake' in production")
 
         if self.celery_task_always_eager:
             raise ValueError(

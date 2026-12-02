@@ -58,8 +58,14 @@ class DomainValidationError(DomainError):
     code = "domain_validation_error"
 
 
+class DependencyUnavailableError(DomainError):
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    code = "dependency_unavailable"
+
+
 __all__ = [
     "ConflictError",
+    "DependencyUnavailableError",
     "DomainError",
     "DomainValidationError",
     "DuplicateResourceError",

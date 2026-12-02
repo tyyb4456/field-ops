@@ -12,8 +12,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.config import settings
 from app.models.enums import OutboxEventStatus
 from app.models.outbox import OutboxEvent
+from app.services.notifications.contracts import OutboxEventType
 from app.services.notifications.events import InvalidEventError, deliver_in_app_event
 from app.services.outbox.repository import claim_events, schedule_retry, utcnow
+from app.services.rag.errors import PermanentIngestionError, TemporaryIngestionError
+from app.services.rag.ingestion import (
+    mark_document_ingestion_failed,
+    process_document_ingestion,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +38,7 @@ class DispatchSummary:
 class ProcessingOutcome:
     status: str
     notification_count: int = 0
+    chunk_count: int = 0
 
 
 def _safe_error(exc: BaseException) -> str:
@@ -119,9 +126,28 @@ async def process_event(
     event_id: uuid.UUID,
     claim_token: uuid.UUID,
 ) -> ProcessingOutcome:
-    """Process one claimed event atomically with its in-app notifications."""
+    """Route one claimed event to its durable handler."""
 
+    is_document_event = False
     try:
+        async with session_factory() as session:
+            event_type = await session.scalar(
+                select(OutboxEvent.event_type).where(OutboxEvent.id == event_id)
+            )
+        is_document_event = (
+            event_type == OutboxEventType.DOCUMENT_INGEST_REQUESTED.value
+        )
+        if is_document_event:
+            result = await process_document_ingestion(
+                session_factory,
+                event_id,
+                claim_token,
+            )
+            return ProcessingOutcome(
+                status=result.status,
+                chunk_count=result.chunk_count,
+            )
+
         async with session_factory() as session, session.begin():
             event = await session.scalar(
                 select(OutboxEvent)
@@ -163,16 +189,48 @@ async def process_event(
             return ProcessingOutcome(status="processed", notification_count=count)
     except InvalidEventError as exc:
         await _record_failure(
-            session_factory, event_id, claim_token, exc, permanent=True
+            session_factory,
+            event_id,
+            claim_token,
+            exc,
+            permanent=True,
         )
         return ProcessingOutcome(status="dead")
+    except PermanentIngestionError as exc:
+        await _record_failure(
+            session_factory,
+            event_id,
+            claim_token,
+            exc,
+            permanent=True,
+            public_message=exc.public_message,
+        )
+        return ProcessingOutcome(status="dead")
+    except TemporaryIngestionError as exc:
+        await _record_failure(
+            session_factory,
+            event_id,
+            claim_token,
+            exc,
+            permanent=False,
+            public_message=exc.public_message,
+        )
+        return ProcessingOutcome(status="retry")
     except Exception as exc:  # noqa: BLE001 - worker records all processing failures
         await _record_failure(
             session_factory,
             event_id,
             claim_token,
             exc,
-            permanent=isinstance(exc, (ValueError, TypeError)),
+            permanent=(
+                not is_document_event
+                and isinstance(exc, (ValueError, TypeError))
+            ),
+            public_message=(
+                "Document processing failed; it can be retried."
+                if is_document_event
+                else None
+            ),
         )
         return ProcessingOutcome(status="retry")
 
@@ -184,6 +242,7 @@ async def _record_failure(
     exc: BaseException,
     *,
     permanent: bool,
+    public_message: str | None = None,
 ) -> None:
     error = _safe_error(exc)
     logger.error(
@@ -212,6 +271,15 @@ async def _record_failure(
             error,
             permanent=permanent,
         )
+        if (
+            event.event_type
+            == OutboxEventType.DOCUMENT_INGEST_REQUESTED.value
+        ):
+            await mark_document_ingestion_failed(
+                session,
+                event,
+                public_error=public_message or "Document processing failed.",
+            )
 
 
 async def outbox_status(session: AsyncSession) -> dict[str, int]:
