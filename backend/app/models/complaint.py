@@ -75,6 +75,11 @@ class Complaint(UUIDPrimaryKeyMixin, UpdatedAtMixin, Base):
         ForeignKey("conversations.id", ondelete="SET NULL"),
         nullable=True,
     )
+    submission_key: Mapped[str | None] = mapped_column(
+        String(128),
+        nullable=True,
+        unique=True,
+    )
     description: Mapped[str] = mapped_column(Text, nullable=False)
     reported_symptoms: Mapped[list[Any]] = mapped_column(
         JSONB,

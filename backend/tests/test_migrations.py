@@ -50,7 +50,7 @@ def test_alembic_configuration_loads() -> None:
 
     script = ScriptDirectory.from_config(config)
 
-    assert script.get_heads() == ["0003_document_rag"]
+    assert script.get_heads() == ["0004_complaint_intake"]
 
 
 def test_initial_migration_upgrade_and_downgrade(
@@ -74,7 +74,12 @@ def test_initial_migration_upgrade_and_downgrade(
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
         assert "vector" in extensions
-        assert revision == "0003_document_rag"
+        assert revision == "0004_complaint_intake"
+        complaint_columns = {
+            column["name"]
+            for column in inspect(engine).get_columns("complaints")
+        }
+        assert "submission_key" in complaint_columns
     finally:
         engine.dispose()
 

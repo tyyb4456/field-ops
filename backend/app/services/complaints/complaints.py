@@ -149,6 +149,8 @@ async def create_complaint(
     session: AsyncSession,
     actor: ActorContext,
     data: ComplaintCreate,
+    *,
+    submission_key: str | None = None,
 ) -> Complaint:
     customer_id = await _resolve_customer_id(
         session,
@@ -175,6 +177,7 @@ async def create_complaint(
         customer_id=customer_id,
         equipment_id=data.equipment_id,
         origin_conversation_id=data.origin_conversation_id,
+        submission_key=submission_key,
         description=data.description,
         reported_symptoms=data.reported_symptoms,
         reported_error_code=data.reported_error_code,
@@ -185,6 +188,19 @@ async def create_complaint(
     session.add(complaint)
     await flush(session)
     return complaint
+
+
+async def find_complaint_by_submission_key(
+    session: AsyncSession,
+    submission_key: str,
+) -> Complaint | None:
+    return (
+        await session.execute(
+            select(Complaint).where(
+                Complaint.submission_key == submission_key,
+            )
+        )
+    ).scalar_one_or_none()
 
 
 async def list_complaints(
@@ -458,6 +474,7 @@ __all__ = [
     "approve_complaint",
     "cancel_complaint",
     "create_complaint",
+    "find_complaint_by_submission_key",
     "get_complaint_for_actor",
     "list_complaints",
     "mark_converted_to_work_order",

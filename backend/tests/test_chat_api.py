@@ -12,7 +12,16 @@ from app.core.config import settings
 from app.db.session import get_db_session
 from app.main import app
 from app.models.enums import EquipmentDocumentType
+from app.schemas.complaint_intake import (
+    ComplaintDraftUpdate,
+    ComplaintIntakeAnalysis,
+)
+from app.services.agent.intake_analyzer import (
+    ComplaintIntakeAnalyzer,
+    get_intake_analyzer,
+)
 from app.services.agent.llm import get_chat_model
+from app.services.complaints.intake import load_intake_state
 from app.services.rag import retrieval as retrieval_module
 from tests.agent_support import (
     ScriptedChatModel,
@@ -21,6 +30,7 @@ from tests.agent_support import (
     text_message,
     tool_call,
 )
+from tests.intake_support import FakeIntakeAnalyzer
 from tests.support import (
     actor_for,
     create_admin,
@@ -46,6 +56,7 @@ async def chat_client(
     session: AsyncSession,
     actor,
     model: ScriptedChatModel,
+    analyzer: ComplaintIntakeAnalyzer | None = None,
 ) -> AsyncIterator[AsyncClient]:
     async def override_db_session() -> AsyncIterator[AsyncSession]:
         yield session
@@ -53,6 +64,7 @@ async def chat_client(
     app.dependency_overrides[get_db_session] = override_db_session
     app.dependency_overrides[get_actor_context] = lambda: actor
     app.dependency_overrides[get_chat_model] = lambda: model
+    app.dependency_overrides[get_intake_analyzer] = lambda: analyzer
     try:
         transport = ASGITransport(app=app)
         async with AsyncClient(
@@ -219,3 +231,93 @@ async def test_chat_endpoint_maps_provider_failure_to_502(
 
     assert response.status_code == 502
     assert response.json()["error"]["code"] == "agent_unavailable"
+
+
+async def test_chat_endpoint_exposes_and_submits_complaint_intake(
+    db_session: AsyncSession,
+) -> None:
+    customer = await create_customer(db_session)
+    equipment = await create_equipment(db_session, customer.customer)
+    conversation = await create_conversation(db_session, customer.customer)
+    actor = actor_for(customer)
+
+    first_analyzer = FakeIntakeAnalyzer(
+        [
+            ComplaintIntakeAnalysis(
+                complaint_reported=True,
+                draft=ComplaintDraftUpdate(
+                    equipment_id=equipment.id,
+                    problem_description="The inverter stopped producing power.",
+                    symptoms=["no power output"],
+                    error_codes=["E02"],
+                    confirmed_fields=["equipment_id", "problem_description"],
+                ),
+            )
+        ]
+    )
+    first_model = ScriptedChatModel(
+        responses=[text_message("Please confirm the complaint summary.")]
+    )
+    async with chat_client(
+        db_session,
+        actor,
+        first_model,
+        analyzer=first_analyzer,
+    ) as client:
+        first = await client.post(
+            f"{PREFIX}/conversations/{conversation.id}/chat",
+            json={"content": "My inverter stopped producing power."},
+        )
+
+    assert first.status_code == 201
+    assert first.json()["metadata"]["complaint_intake"]["status"] == (
+        "awaiting_customer_confirmation"
+    )
+    pending = load_intake_state(conversation)
+    assert pending is not None
+
+    second_analyzer = FakeIntakeAnalyzer(
+        [
+            ComplaintIntakeAnalysis(
+                complaint_reported=True,
+                customer_confirmed=True,
+            )
+        ]
+    )
+    second_model = ScriptedChatModel(
+        responses=[
+            tool_call(
+                "submit_complaint",
+                {
+                    "submission_id": str(pending.submission_id),
+                    "draft_version": pending.draft.version,
+                },
+            ),
+            text_message("Your complaint has been submitted for review."),
+        ]
+    )
+    async with chat_client(
+        db_session,
+        actor,
+        second_model,
+        analyzer=second_analyzer,
+    ) as client:
+        second = await client.post(
+            f"{PREFIX}/conversations/{conversation.id}/chat",
+            json={"content": "Yes, submit it."},
+        )
+
+    assert second.status_code == 201
+    body = second.json()
+    assert body["metadata"]["complaint_intake"]["status"] == "submitted"
+    submitted_id = body["metadata"]["complaint_intake"][
+        "submitted_complaint_id"
+    ]
+    assert submitted_id is not None
+    assert body["answer"] == (
+        "Your complaint has been submitted for review."
+    )
+    state = load_intake_state(conversation)
+    assert state is not None
+    assert state.submitted_complaint_id is not None
+    assert str(state.submitted_complaint_id) == submitted_id

@@ -14,10 +14,17 @@ from app.core.config import settings
 from app.models.enums import MessageSenderType
 from app.models.message import Message
 from app.schemas.chat import ChatRequest, SourceReference
+from app.schemas.complaint_intake import ComplaintIntakeState
 from app.schemas.message import MessageCreate
+from app.services.agent.intake_analyzer import ComplaintIntakeAnalyzer
 from app.services.agent.prompts import PROMPT_VERSION
 from app.services.agent.runner import run_conversation_agent
+from app.services.complaints.intake import (
+    apply_intake_analysis,
+    load_intake_state,
+)
 from app.services.conversations import conversations as conversation_service
+from app.services.equipment.equipment import list_customer_equipment
 from app.services.shared.actor import ActorContext
 from app.services.shared.errors import ConflictError
 
@@ -112,6 +119,26 @@ def _model_name(model: BaseChatModel) -> str:
     return settings.llm_model
 
 
+def _intake_metadata(
+    state: ComplaintIntakeState | None,
+) -> dict[str, Any]:
+    if state is None:
+        return {
+            "status": "not_started",
+            "missing_fields": [],
+            "submitted_complaint_id": None,
+        }
+    return {
+        "status": state.status.value,
+        "missing_fields": state.missing_fields,
+        "submitted_complaint_id": (
+            str(state.submitted_complaint_id)
+            if state.submitted_complaint_id is not None
+            else None
+        ),
+    }
+
+
 async def _find_replay(
     session: AsyncSession,
     conversation_id: uuid.UUID,
@@ -158,6 +185,7 @@ async def send_chat_message(
     payload: ChatRequest,
     *,
     model: BaseChatModel,
+    analyzer: ComplaintIntakeAnalyzer | None = None,
 ) -> ChatResult:
     """Persist a user turn, run the agent, and persist the assistant reply.
 
@@ -170,6 +198,7 @@ async def send_chat_message(
         session,
         conversation_id,
         actor,
+        for_update=True,
     )
 
     idempotency_key = _idempotency_key(
@@ -202,12 +231,51 @@ async def send_chat_message(
     )
 
     history = await load_conversation_history(session, conversation.id)
+    intake_state = load_intake_state(conversation)
+
+    if (
+        analyzer is not None
+        and actor.is_customer
+        and actor.customer_id is not None
+    ):
+        equipment_candidates, _ = await list_customer_equipment(
+            session,
+            actor.customer_id,
+            limit=50,
+            offset=0,
+        )
+        try:
+            analysis = await analyzer.analyze(
+                history=history,
+                state=intake_state,
+                equipment_candidates=equipment_candidates,
+            )
+            intake_state = await apply_intake_analysis(
+                session,
+                conversation,
+                actor,
+                analysis,
+                source_message_id=user_message.id,
+            )
+        except Exception:  # noqa: BLE001 - extraction must not break chat
+            logger.warning(
+                "Complaint intake analysis failed",
+                extra={
+                    "conversation_id": str(conversation.id),
+                    "error_type": "analysis_failure",
+                },
+            )
+            intake_state = load_intake_state(conversation)
+
     run = await run_conversation_agent(
         session,
         actor,
         history,
         model=model,
+        conversation_id=conversation.id,
+        intake_state=intake_state,
     )
+    intake_state = load_intake_state(conversation)
 
     agent_metadata: dict[str, Any] = {
         "provider": settings.llm_provider,
@@ -216,6 +284,7 @@ async def send_chat_message(
         "tool_calls": run.tool_calls,
         "model_calls": run.model_calls,
         "history_messages": run.history_messages,
+        "complaint_intake": _intake_metadata(intake_state),
     }
     assistant_metadata: dict[str, Any] = {
         "agent": agent_metadata,

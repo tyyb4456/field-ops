@@ -22,6 +22,10 @@ from app.schemas.message import (
     MessageResponse,
 )
 from app.services.agent import chat as chat_service
+from app.services.agent.intake_analyzer import (
+    ComplaintIntakeAnalyzer,
+    get_intake_analyzer,
+)
 from app.services.agent.llm import get_chat_model
 from app.services.conversations import conversations as conversation_service
 from app.services.shared.actor import ActorContext
@@ -196,6 +200,7 @@ async def chat_with_agent(
     actor: ActorContext = Depends(get_actor_context),
     session: AsyncSession = Depends(get_db_session),
     model: BaseChatModel = Depends(get_chat_model),
+    analyzer: ComplaintIntakeAnalyzer = Depends(get_intake_analyzer),
 ) -> ChatResponse:
     result = await chat_service.send_chat_message(
         session,
@@ -203,6 +208,7 @@ async def chat_with_agent(
         actor,
         payload,
         model=model,
+        analyzer=analyzer,
     )
     await commit(session)
     return ChatResponse(
