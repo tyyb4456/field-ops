@@ -103,6 +103,24 @@ class Settings(BaseSettings):
     retrieval_default_top_k: int = Field(default=5, ge=1, le=50)
     retrieval_max_top_k: int = Field(default=50, ge=1, le=100)
 
+    # Conversational agent. The provider factory keeps business services
+    # decoupled from any single vendor SDK.
+    llm_provider: str = "google"
+    llm_model: str = "gemini-2.5-flash"
+    llm_temperature: float = Field(default=0.2, ge=0, le=2)
+    llm_max_output_tokens: int = Field(default=1_024, ge=1, le=32_768)
+    llm_timeout_seconds: float = Field(default=30.0, gt=0, le=300)
+    llm_max_retries: int = Field(default=2, ge=0, le=5)
+
+    agent_max_tool_calls: int = Field(default=8, ge=1, le=50)
+    agent_max_model_calls: int = Field(default=6, ge=1, le=50)
+    agent_execution_timeout_seconds: float = Field(
+        default=60.0,
+        gt=0,
+        le=300,
+    )
+    conversation_history_limit: int = Field(default=20, ge=1, le=200)
+
     clerk_secret_key: str | None = None
     clerk_jwt_key: str | None = None
     clerk_authorized_parties: str = DEFAULT_CORS_ORIGINS
@@ -204,6 +222,22 @@ class Settings(BaseSettings):
         model = value.strip()
         if not model:
             raise ValueError("EMBEDDING_MODEL must not be blank")
+        return model
+
+    @field_validator("llm_provider")
+    @classmethod
+    def validate_llm_provider(cls, value: str) -> str:
+        provider = value.strip().lower()
+        if provider not in {"google", "xkiro"}:
+            raise ValueError("LLM_PROVIDER must be 'google' or 'xkiro'")
+        return provider
+
+    @field_validator("llm_model")
+    @classmethod
+    def validate_llm_model(cls, value: str) -> str:
+        model = value.strip()
+        if not model:
+            raise ValueError("LLM_MODEL must not be blank")
         return model
 
     @field_validator("embedding_dimensions")

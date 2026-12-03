@@ -13,6 +13,7 @@ from app.models.customer import Customer
 from app.models.enums import (
     ConversationStatus,
     MessageSenderType,
+    MessageType,
 )
 from app.models.message import Message
 from app.models.technician_assignment import TechnicianAssignment
@@ -307,6 +308,7 @@ async def add_message(
     ):
         raise AccessDeniedError("Conversation not found")
 
+    now = _utcnow()
     message = Message(
         conversation_id=conversation.id,
         sender_type=sender_type,
@@ -316,10 +318,10 @@ async def add_message(
         external_message_id=data.external_message_id,
         channel_metadata=data.channel_metadata,
         message_metadata=data.message_metadata,
+        created_at=now,
     )
     session.add(message)
 
-    now = _utcnow()
     conversation.last_activity_at = now
     if (
         sender_type is MessageSenderType.CUSTOMER
@@ -360,12 +362,117 @@ async def list_messages(
     return list(items), int(total or 0)
 
 
+async def list_recent_messages(
+    session: AsyncSession,
+    conversation_id: uuid.UUID,
+    *,
+    limit: int,
+) -> list[Message]:
+    """Return the newest ``limit`` messages in chronological order.
+
+    Bounding history keeps prompts predictable as conversations grow. The
+    database remains the full record; this helper only selects a window.
+    """
+
+    items = (
+        await session.scalars(
+            select(Message)
+            .where(Message.conversation_id == conversation_id)
+            .order_by(Message.created_at.desc(), Message.id.desc())
+            .limit(limit)
+        )
+    ).all()
+    return list(reversed(list(items)))
+
+
+async def find_message_by_external_id(
+    session: AsyncSession,
+    conversation_id: uuid.UUID,
+    external_message_id: str,
+) -> Message | None:
+    return (
+        await session.execute(
+            select(Message).where(
+                Message.conversation_id == conversation_id,
+                Message.external_message_id == external_message_id,
+            )
+        )
+    ).scalar_one_or_none()
+
+
+async def find_agent_reply(
+    session: AsyncSession,
+    conversation_id: uuid.UUID,
+    user_message_id: uuid.UUID,
+) -> Message | None:
+    return (
+        await session.execute(
+            select(Message)
+            .where(
+                Message.conversation_id == conversation_id,
+                Message.sender_type == MessageSenderType.AI_AGENT,
+                Message.message_metadata["in_reply_to_message_id"].astext
+                == str(user_message_id),
+            )
+            .order_by(Message.created_at.desc(), Message.id.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+
+async def add_agent_message(
+    session: AsyncSession,
+    conversation: Conversation,
+    *,
+    content: str,
+    metadata: dict[str, Any] | None = None,
+) -> Message:
+    """Persist a trusted assistant reply produced by the agent runtime.
+
+    Only the agent orchestration layer calls this. It does not accept an
+    ``ActorContext`` because the sender is always the AI agent; authorization
+    and request transaction boundaries remain the route's responsibility.
+    """
+
+    if conversation.status in _TERMINAL_STATUSES:
+        raise ConflictError(
+            "Messages cannot be added to a closed conversation."
+        )
+
+    text = content.strip()
+    if not text:
+        raise DomainValidationError("The agent response must not be blank.")
+
+    now = _utcnow()
+    message = Message(
+        conversation_id=conversation.id,
+        sender_type=MessageSenderType.AI_AGENT,
+        sender_user_id=None,
+        content=text,
+        message_type=MessageType.TEXT,
+        message_metadata=metadata or {},
+        created_at=now,
+    )
+    session.add(message)
+
+    conversation.last_activity_at = now
+    if conversation.status is ConversationStatus.ACTIVE:
+        conversation.status = ConversationStatus.AWAITING_CUSTOMER
+
+    await flush(session)
+    return message
+
+
 __all__ = [
+    "add_agent_message",
     "add_message",
     "close_conversation",
     "create_conversation",
+    "find_agent_reply",
+    "find_message_by_external_id",
     "get_conversation_for_actor",
     "list_conversations",
     "list_messages",
+    "list_recent_messages",
     "update_conversation",
 ]

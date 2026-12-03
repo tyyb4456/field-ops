@@ -3,11 +3,13 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, Depends, Query, status
+from langchain_core.language_models.chat_models import BaseChatModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies.auth import get_actor_context
 from app.db.session import get_db_session
 from app.models.enums import ConversationStatus
+from app.schemas.chat import ChatRequest, ChatResponse
 from app.schemas.conversation import (
     ConversationCreate,
     ConversationListResponse,
@@ -19,6 +21,8 @@ from app.schemas.message import (
     MessageListResponse,
     MessageResponse,
 )
+from app.services.agent import chat as chat_service
+from app.services.agent.llm import get_chat_model
 from app.services.conversations import conversations as conversation_service
 from app.services.shared.actor import ActorContext
 from app.services.shared.pagination import Pagination, pagination_params
@@ -178,6 +182,37 @@ async def add_message(
     await commit(session)
     await session.refresh(message)
     return MessageResponse.model_validate(message)
+
+
+@router.post(
+    "/{conversation_id}/chat",
+    response_model=ChatResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Send a message to the conversational AI agent",
+)
+async def chat_with_agent(
+    conversation_id: uuid.UUID,
+    payload: ChatRequest,
+    actor: ActorContext = Depends(get_actor_context),
+    session: AsyncSession = Depends(get_db_session),
+    model: BaseChatModel = Depends(get_chat_model),
+) -> ChatResponse:
+    result = await chat_service.send_chat_message(
+        session,
+        conversation_id,
+        actor,
+        payload,
+        model=model,
+    )
+    await commit(session)
+    return ChatResponse(
+        conversation_id=result.conversation_id,
+        user_message_id=result.user_message.id,
+        assistant_message_id=result.assistant_message.id,
+        answer=result.assistant_message.content or "",
+        sources=result.sources,
+        metadata=result.metadata,
+    )
 
 
 @router.get(

@@ -31,6 +31,13 @@ EXTRA_FIELDS = (
     "recipient_id",
     "correlation_id",
     "worker_id",
+    "conversation_id",
+    "message_id",
+    "tool_name",
+    "tool_calls",
+    "llm_provider",
+    "llm_model",
+    "prompt_version",
 )
 
 

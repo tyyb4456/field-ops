@@ -20,6 +20,11 @@ x-app-environment: &app-environment
   REDIS_URL: redis://redis:6379/0
   DOCUMENT_STORAGE_ROOT: /app/var/document_storage
   GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+  XKIRO_API_KEY: ${XKIRO_API_KEY:-}
+  XKIRO_BASE_URL: ${XKIRO_BASE_URL:-https://api.xkiro.com/v1}
+  XKIRO_MODEL: ${XKIRO_MODEL:-mistralai/mistral-large-2512}
+  LLM_PROVIDER: ${LLM_PROVIDER:-google}
+  LLM_MODEL: ${LLM_MODEL:-gemini-2.5-flash}
 
 x-database-depends-on: &database-depends-on
   postgres:
